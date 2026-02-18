@@ -12,94 +12,65 @@
 - Q: How realistic should the microservice implementation be? → A: Runnable microservice structure with HTTP/gRPC endpoints, `main.go` wires services together (auth → vault → sharing → transfer), packages call each other through service interfaces. Mirrors the existing order-notification-service pattern. Won't connect to real infrastructure but structurally resembles a deployable service.
 - Q: Should the service flow demonstrate a specific end-to-end business operation? → A: Document lifecycle flow — register user → authenticate (JWT) → upload document → encrypt in vault → sign document → share with peer (key exchange) → transfer via SSH/PGP. Each step uses a different package and chains to the next.
 
+### Session 2026-02-18
+
+- Q: Should the app remain a multi-package microservice or be simplified to a flat structure? → A: 2-3 packages (e.g., auth, crypto) — simplified service structure. Additionally, the Go 1.24 go.mod version rule (fips-go-pqc-version-00100) must be included on top of the 7 FIPS + 5 PQC issues, making 13 total flagged issues.
+- Q: Which 7 specific FIPS violations should the app trigger? → A: (1) bcrypt (fips-go-crypto-00701), (2) chacha20poly1305 (fips-go-crypto-00400), (3) nacl/box (fips-go-crypto-00801), (4) blake2b (fips-go-crypto-00600), (5) argon2 (fips-go-crypto-00700), (6) curve25519 (fips-go-crypto-00500), (7) DES (crypto-weak-algorithms). Covers password hashing, AEAD, public-key crypto, hashing, KDF, key exchange, and weak std-lib cipher.
+- Q: Which 5 specific PQC violations should the app trigger? → A: (1) RSA crypto (fips-go-pqc-00100), (2) ECDSA signing (fips-go-pqc-00101), (3) Ed25519 signing (fips-go-pqc-00103), (4) JWT RSA signatures (fips-go-pqc-jwt-00100), (5) ECDH key exchange (fips-go-pqc-00102). Covers the most common quantum-vulnerable patterns with clear NIST PQC replacements (ML-KEM, ML-DSA, SLH-DSA).
+- Q: What does "fixable" mean for the 13 issues? → A: Inline fix comments — each violation has a `// FIPS FIX:` comment showing the FIPS-approved replacement code directly in the source file.
+
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Run Konveyor Analysis and Get FIPS Violations (Priority: P1)
+### User Story 1 - Run Konveyor Analysis and Get Exactly 13 Violations (Priority: P1)
 
-A developer or security auditor runs the Konveyor analyzer (kantra) against this example application and receives a comprehensive report of FIPS 140 compliance violations. The report identifies every non-compliant cryptographic usage in the application, categorized by severity and violation type, giving the auditor a clear picture of the migration work required.
+A developer or security auditor runs the Konveyor analyzer (kantra) against this example application and receives a report of exactly 13 violations: 7 FIPS, 5 PQC, and 1 go.mod version rule. Each violation includes inline `// FIPS FIX:` comments showing the remediation path.
 
-**Why this priority**: This is the core purpose of the application — to be a realistic, scannable target that produces meaningful Konveyor analysis output. Without triggering the rules, the app has no value.
+**Why this priority**: This is the core purpose of the application — to be a focused, scannable target that produces a predictable, well-documented set of Konveyor findings.
 
-**Independent Test**: Can be fully tested by running `kantra analyze` against the application with the fips-pqc-rules ruleset and verifying that violations are reported across all expected categories (weak algorithms, non-FIPS packages, operational security, TLS configuration, key strength).
+**Independent Test**: Run `kantra analyze` against the application with the fips-pqc-rules ruleset and verify exactly 13 violations are reported.
 
 **Acceptance Scenarios**:
 
-1. **Given** the example application source code, **When** a user runs Konveyor analysis with the fips-pqc-rules, **Then** the analysis report lists violations across at least 6 distinct rule categories
-2. **Given** the analysis report, **When** a user reviews the violations, **Then** each violation includes the file location, rule ID, description, and remediation guidance
-3. **Given** the analysis report, **When** a user counts total violations, **Then** the app triggers at least 40 distinct rule violations covering both mandatory and potential categories
+1. **Given** the example application source code, **When** a user runs Konveyor analysis with fips-pqc-rules, **Then** the report lists exactly 7 FIPS violations (bcrypt, chacha20poly1305, nacl/box, blake2b, argon2, curve25519, DES)
+2. **Given** the analysis report, **When** a user reviews PQC findings, **Then** exactly 5 PQC violations are reported (RSA, ECDSA, Ed25519, JWT RSA, ECDH) with PQC=Migration-Required tags
+3. **Given** the analysis report, **When** a user checks go.mod rules, **Then** the Go version rule (fips-go-pqc-version-00100) fires due to Go 1.21 directive
+4. **Given** any violation in the report, **When** a developer opens the source file, **Then** a `// FIPS FIX:` inline comment shows the FIPS-approved replacement code
 
 ---
 
-### User Story 2 - Identify Quantum-Vulnerable Algorithms for PQC Migration (Priority: P1)
+### User Story 2 - Understand and Fix Each Violation (Priority: P1)
 
-A PQC migration planner runs Konveyor analysis and receives a separate inventory of all quantum-vulnerable cryptographic operations in the application. The inventory clearly distinguishes between algorithms vulnerable to Shor's algorithm (public-key: RSA, ECDSA, ECDH, DH) and those with reduced security under Grover's algorithm (symmetric: AES, SHA), and maps each to its NIST PQC replacement.
+A developer uses the inline `// FIPS FIX:` comments to understand what each violation means and how to remediate it. Each fix replaces a non-compliant algorithm/package with its FIPS-approved alternative.
 
-**Why this priority**: PQC demonstration is an explicit requirement. The app must showcase quantum-vulnerable patterns that represent real migration challenges organizations face.
+**Why this priority**: The app must be educational — each issue should teach the developer what's wrong and how to fix it.
 
-**Independent Test**: Can be tested by running Konveyor with PQC inventory rules and verifying that quantum-vulnerable algorithm usage is flagged with appropriate PQC migration tags (PQC=Migration-Required, Quantum=Vulnerable).
-
-**Acceptance Scenarios**:
-
-1. **Given** the example application, **When** analyzed with PQC inventory rules, **Then** at least 4 distinct quantum-vulnerable algorithm families are identified (e.g., RSA signing, ECDSA signing, ECDH key exchange, DH key agreement)
-2. **Given** the PQC analysis report, **When** a migration planner reviews it, **Then** each quantum-vulnerable finding references the corresponding NIST PQC replacement standard (FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA)
-3. **Given** the application, **When** analyzed for JWT/token signature patterns, **Then** quantum-vulnerable signature schemes used in authentication flows are flagged
-
----
-
-### User Story 3 - Use Non-FIPS x/crypto Packages (Priority: P2)
-
-The application demonstrates usage of popular but non-FIPS-approved packages from `golang.org/x/crypto` that are commonly found in real-world applications. This provides migration examples for teams whose applications depend on these widely-used packages.
-
-**Why this priority**: The existing order-notification-service example focuses on standard library misuse. This app should complement it by showcasing the x/crypto package migration path, which is a common real-world challenge and covers the largest rule category (34 rules).
-
-**Independent Test**: Can be tested by running Konveyor with fips-xcrypto rules and verifying that non-FIPS x/crypto package usages are detected with their FIPS alternatives noted.
+**Independent Test**: For each of the 13 violations, verify that applying the suggested fix would eliminate the Konveyor finding.
 
 **Acceptance Scenarios**:
 
-1. **Given** the application uses non-FIPS x/crypto packages, **When** analyzed with fips-xcrypto rules, **Then** at least 8 distinct x/crypto package violations are reported
-2. **Given** the violations report, **When** a developer reviews it, **Then** each violation maps to a FIPS-approved alternative from the standard library
-
----
-
-### User Story 4 - Demonstrate Real-World Microservice with End-to-End Document Flow (Priority: P2)
-
-The application is structured as a realistic microservice (document vault) with an end-to-end document lifecycle flow: register user → authenticate via JWT → upload document → encrypt in vault → sign document → share with peer via key exchange → transfer via SSH/PGP. Each step chains through a different package, and packages call each other through service interfaces — mirroring how an actual outdated microservice would be built.
-
-**Why this priority**: Realistic microservice structure with interconnected components makes the Konveyor migration demo compelling. Developers see crypto violations in real call chains, not isolated functions, which mirrors the migration challenges they face in their own codebases.
-
-**Independent Test**: Can be tested by reviewing the application structure and confirming it has HTTP/gRPC endpoints, service wiring in `main.go`, and inter-package calls that form a coherent document lifecycle flow.
-
-**Acceptance Scenarios**:
-
-1. **Given** the application source code, **When** a developer reviews `main.go`, **Then** it initializes and wires together auth, vault, signing, sharing, transfer, and server services with visible inter-service dependencies
-2. **Given** the application, **When** a developer traces the document lifecycle flow, **Then** each step (authenticate → encrypt → sign → share → transfer) calls through a different package using the previous step's output
-3. **Given** the application, **When** compared to the existing order-notification-service, **Then** it covers a different application domain and demonstrates different anti-pattern categories (primarily x/crypto packages and PQC-specific patterns)
+1. **Given** each FIPS violation, **When** a developer reads the `// FIPS FIX:` comment, **Then** the replacement code compiles and uses only FIPS-approved packages/algorithms
+2. **Given** each PQC violation, **When** a developer reads the `// FIPS FIX:` comment, **Then** the comment references the NIST PQC replacement standard (ML-KEM, ML-DSA, or SLH-DSA)
 
 ---
 
 ### Edge Cases
 
-- What happens when Konveyor rules are updated with new patterns — does the app still trigger the expected violations?
+- What happens when Konveyor rules are updated with new patterns — does the app still trigger exactly the expected 13 violations?
 - How does the app behave when analyzed with only a subset of the rule files (e.g., PQC-only rules)?
-- What if the app is compiled with a Go version that doesn't support certain x/crypto packages — do the violations still appear in static analysis?
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: The application MUST use at least 8 distinct non-FIPS packages from `golang.org/x/crypto` (e.g., chacha20, blake2b, nacl, argon2, curve25519, salsa20, poly1305, bcrypt)
-- **FR-002**: The application MUST contain quantum-vulnerable public-key operations across at least 4 algorithm families: RSA signing, ECDSA signing, ECDH key exchange, and Ed25519 signatures
-- **FR-003**: The application MUST include weak or deprecated standard library algorithms: DES, RC4, MD5, SHA-1, and unauthenticated cipher modes (CBC, CFB)
-- **FR-004**: The application MUST contain operational security violations: hardcoded encryption keys, hardcoded IVs/nonces, static salts, and use of math/rand for security-sensitive operations
-- **FR-005**: The application MUST include insecure TLS configurations: disabled certificate verification, version pinning that blocks TLS 1.3, and hardcoded cipher suites/curve preferences
-- **FR-006**: The application MUST include key strength violations: RSA keys smaller than 2048 bits, use of deprecated P-224 curve, and insufficient PBKDF2 iterations
-- **FR-007**: The application MUST be structured as a runnable microservice with HTTP/gRPC endpoints, where `main.go` wires services together (e.g., auth → vault → sharing → transfer) and packages call each other through service interfaces, mirroring the existing order-notification-service pattern
-- **FR-008**: The application MUST be a separate, standalone module distinct from the existing order-notification-service, with its own entry point and package structure
-- **FR-009**: The application MUST target Go 1.21, which predates native FIPS 140-3 support (Go 1.24+), representing a real-world pre-migration codebase
-- **FR-010**: The application MUST compile and build successfully as a structurally complete microservice (it won't connect to real infrastructure, but its code structure must resemble a deployable service with actual implementation logic, not thin wrappers)
-- **FR-011**: The application MUST trigger violations across at least 6 of the 8 core rule categories: x/crypto packages, TLS configuration, PQC inventory, JWT/signature patterns, weak algorithms, key strength, operational security, and Go version readiness
-- **FR-012**: The application MUST include JWT or token-based authentication patterns that use quantum-vulnerable signature algorithms, triggering the pqc-jwt-signatures rules
-- **FR-013**: The application MUST NOT duplicate the exact same anti-patterns already demonstrated in the existing order-notification-service; it should prioritize coverage of x/crypto packages and PQC patterns that are underrepresented in the existing example
+- **FR-001**: The application MUST trigger exactly 7 FIPS violations using these non-FIPS packages/algorithms: (1) `golang.org/x/crypto/bcrypt` — non-FIPS password hashing, (2) `golang.org/x/crypto/chacha20poly1305` — non-FIPS AEAD, (3) `golang.org/x/crypto/nacl/box` — non-FIPS public-key authenticated encryption, (4) `golang.org/x/crypto/blake2b` — non-FIPS hash, (5) `golang.org/x/crypto/argon2` — non-FIPS KDF, (6) `golang.org/x/crypto/curve25519` — non-FIPS key exchange, (7) `crypto/des` — weak/deprecated std-lib cipher
+- **FR-002**: The application MUST trigger exactly 5 PQC violations: (1) RSA crypto usage (fips-go-pqc-00100) — encryption/signing, (2) ECDSA signing (fips-go-pqc-00101), (3) Ed25519 signing (fips-go-pqc-00103), (4) JWT RSA signatures (fips-go-pqc-jwt-00100) — RS256 signing method, (5) ECDH key exchange (fips-go-pqc-00102)
+- **FR-003**: The application MUST trigger the go.mod Go version rule (fips-go-pqc-version-00100) by using Go 1.21 directive, flagging lack of native PQC support
+- **FR-004**: The application MUST be structured with 2-3 packages (e.g., `auth`, `crypto`) plus a `main.go` entry point, providing a simplified but realistic service structure where packages call each other through service interfaces
+- **FR-005**: The application MUST be a separate, standalone module distinct from the existing order-notification-service, with its own `go.mod`, entry point, and package structure
+- **FR-006**: The application MUST target Go 1.21 in `go.mod`, which predates native FIPS 140-3 support (Go 1.24+), representing a real-world pre-migration codebase
+- **FR-007**: The application MUST compile and build successfully (it won't connect to real infrastructure, but code must use actual crypto operations, not thin wrappers)
+- **FR-008**: Every violation MUST have an inline `// FIPS FIX:` comment showing the FIPS-approved replacement code
+- **FR-009**: The application MUST include JWT authentication using RS256 (SigningMethodRS256) to trigger the pqc-jwt-signatures rule
 
 ### Key Entities
 
@@ -111,18 +82,18 @@ The application is structured as a realistic microservice (document vault) with 
 
 ### Measurable Outcomes
 
-- **SC-001**: Konveyor analysis of the application produces at least 40 distinct rule violations across at least 6 rule categories
-- **SC-002**: At least 4 quantum-vulnerable algorithm families are identified with PQC=Migration-Required tags in the analysis output
-- **SC-003**: At least 8 non-FIPS x/crypto package usages are detected, covering packages not demonstrated in the existing order-notification-service
+- **SC-001**: Konveyor analysis of the application produces exactly 7 FIPS violations, 5 PQC violations, and 1 go.mod version violation (13 total)
+- **SC-002**: All 5 PQC issues identify quantum-vulnerable algorithm families with PQC=Migration-Required tags in the analysis output
+- **SC-003**: All 13 issues are fixable — each violation has a clear, actionable remediation path
 - **SC-004**: 100% of violations in the analysis report include actionable remediation guidance pointing to FIPS-approved alternatives
-- **SC-005**: The application covers at least 30% of the 112 rules in the fips-pqc-rules ruleset (i.e., triggers 34+ distinct rules)
+- **SC-005**: The go.mod Go version rule (fips-go-pqc-version-00100) fires due to Go 1.21 directive
 - **SC-006**: A developer unfamiliar with the project can understand the application's purpose and identify the intentional violations within 15 minutes of reviewing the source code
 
 ## Assumptions
 
-- Go 1.21 is an explicit requirement (FR-009), consistent with the existing examples and representing a pre-FIPS-native codebase that lacks Go 1.24+ features like native ML-KEM and GODEBUG fips140 mode
-- The application is structured as a runnable microservice (HTTP/gRPC endpoints, wired services, inter-package calls) but won't connect to real databases, external APIs, or infrastructure — it demonstrates realistic code structure for static analysis
+- Go 1.21 is an explicit requirement (FR-006), representing a pre-FIPS-native codebase that lacks Go 1.24+ features like native ML-KEM and GODEBUG fips140 mode
+- The application uses 2-3 packages (e.g., `auth`, `crypto`) — simplified from the original 6-package microservice design
 - The fips-pqc-rules ruleset in the sibling directory will be used as the analysis ruleset
-- The application domain will be different from the existing order-notification-service to avoid redundancy (e.g., a document/file security service, secrets vault, or certificate management tool rather than an order notification service)
-- JWT/token patterns will use common library conventions that the pqc-jwt-signatures rules can detect
-- Comments and documentation in the source code will reference rule IDs for educational cross-referencing
+- The app triggers exactly 13 issues total: 7 FIPS + 5 PQC + 1 go.mod version rule — no more, no less
+- JWT authentication uses `github.com/golang-jwt/jwt/v5` with RS256 to trigger the pqc-jwt-signatures rule
+- Each violation has an inline `// FIPS FIX:` comment showing the remediation — no separate fixed branch needed
